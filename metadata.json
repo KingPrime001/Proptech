@@ -1,0 +1,6 @@
+{
+  "name": "PropEase",
+  "description": "A comprehensive property management platform helping landlords, tenants, and managers streamline payments, maintenance complaints, guest codes, and financial reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
