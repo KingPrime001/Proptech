@@ -136,8 +136,14 @@ class PropertyViewModel(application: Application) : AndroidViewModel(application
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val selectedTenantIdForAgent = kotlinx.coroutines.flow.MutableStateFlow<Int?>(null)
+
+    fun selectTenantForAgentChat(tenantId: Int) {
+        selectedTenantIdForAgent.value = tenantId
+    }
+
     // Chat is between tenant and agent
-    val chatHistory: StateFlow<List<Chat>> = combine(allChats, currentUser) { chats, user ->
+    val chatHistory: StateFlow<List<Chat>> = combine(allChats, currentUser, selectedTenantIdForAgent) { chats, user, sTenantId ->
         if (user == null) emptyList()
         else {
             val agent = allUsers.value.firstOrNull { it.role == "AGENT" }
@@ -148,14 +154,14 @@ class PropertyViewModel(application: Application) : AndroidViewModel(application
                     (it.senderId == user.id && it.receiverId == targetAgentId) 
                 }
             } else {
-                val tenant = allUsers.value.firstOrNull { it.role == "TENANT" }
-                if (agent != null && tenant != null) {
+                val activeTenantId = sTenantId ?: allUsers.value.firstOrNull { it.role == "TENANT" }?.id
+                if (agent != null && activeTenantId != null) {
                     chats.filter { 
-                        (it.senderId == agent.id && it.receiverId == tenant.id) || 
-                        (it.senderId == tenant.id && it.receiverId == agent.id) 
+                        (it.senderId == agent.id && it.receiverId == activeTenantId) || 
+                        (it.senderId == activeTenantId && it.receiverId == agent.id) 
                     }
                 } else {
-                    chats
+                    emptyList()
                 }
             }
         }
@@ -391,7 +397,7 @@ class PropertyViewModel(application: Application) : AndroidViewModel(application
             val receiverId = if (sender.role == "TENANT") {
                 agent?.id ?: 1
             } else {
-                tenant?.id ?: 3
+                selectedTenantIdForAgent.value ?: tenant?.id ?: 3
             }
 
             repository.insertChat(
@@ -572,7 +578,7 @@ class PropertyViewModel(application: Application) : AndroidViewModel(application
     }
 
     // Super Admin: Update registration profiles and roles live
-    fun updateUserFromAdmin(userId: Int, name: String, email: String, role: String, phone: String, isApproved: Boolean, username: String, password: String) {
+    fun updateUserFromAdmin(userId: Int, name: String, email: String, role: String, phone: String, isApproved: Boolean, username: String, password: String, isChatEnabled: Boolean = true) {
         viewModelScope.launch {
             val existing = repository.getUserById(userId)
             if (existing != null) {
@@ -583,7 +589,8 @@ class PropertyViewModel(application: Application) : AndroidViewModel(application
                     phoneNumber = phone,
                     isApproved = isApproved,
                     username = username,
-                    password = password
+                    password = password,
+                    isChatEnabled = isChatEnabled
                 )
                 repository.insertUser(updated)
             }
@@ -591,7 +598,7 @@ class PropertyViewModel(application: Application) : AndroidViewModel(application
     }
 
     // Super Admin: Deploy a new property asset
-    fun createPropertyDirectly(name: String, address: String, landlordId: Int, agentId: Int, tenantId: Int, rentAmount: Double, propertyType: String = "Residential") {
+    fun createPropertyDirectly(name: String, address: String, landlordId: Int, agentId: Int, tenantId: Int, rentAmount: Double, propertyType: String = "Residential", unitsCount: Int = 1) {
         viewModelScope.launch {
             repository.insertProperty(
                 Property(
@@ -602,9 +609,149 @@ class PropertyViewModel(application: Application) : AndroidViewModel(application
                     tenantId = tenantId,
                     rentAmount = rentAmount,
                     outstandingRent = rentAmount,
-                    propertyType = propertyType
+                    propertyType = propertyType,
+                    unitsCount = unitsCount
                 )
             )
+        }
+    }
+
+    // Super Admin: Update a property asset (including in-place adjustments)
+    fun updatePropertyDirectly(propertyId: Int, name: String, address: String, landlordId: Int, agentId: Int, tenantId: Int, rentAmount: Double, propertyType: String, unitsCount: Int) {
+        viewModelScope.launch {
+            repository.insertProperty(
+                Property(
+                    id = propertyId,
+                    name = name,
+                    address = address,
+                    landlordId = landlordId,
+                    agentId = agentId,
+                    tenantId = tenantId,
+                    rentAmount = rentAmount,
+                    outstandingRent = rentAmount,
+                    propertyType = propertyType,
+                    unitsCount = unitsCount
+                )
+            )
+        }
+    }
+
+    // Super Admin: Create property with dynamically added landlord, agent, and tenant
+    fun createPropertyWithDynamicUsers(
+        name: String,
+        address: String,
+        rentAmount: Double,
+        propertyType: String,
+        unitsCount: Int,
+        
+        // Landlord
+        assignNewLandlord: Boolean,
+        newLName: String,
+        newLEmail: String,
+        newLPhone: String,
+        newLUsername: String,
+        newLPassword: String,
+        selectedLandlordId: Int,
+
+        // Agent
+        assignNewAgent: Boolean,
+        newAName: String,
+        newAEmail: String,
+        newAPhone: String,
+        newAUsername: String,
+        newAPassword: String,
+        selectedAgentId: Int,
+
+        // Tenant
+        assignNewTenant: Boolean,
+        newTName: String,
+        newTEmail: String,
+        newTPhone: String,
+        newTUsername: String,
+        newTPassword: String,
+        selectedTenantId: Int
+    ) {
+        viewModelScope.launch {
+            var finalLandlordId = selectedLandlordId
+            if (assignNewLandlord && newLName.isNotBlank() && newLEmail.isNotBlank()) {
+                val user = User(
+                    name = newLName,
+                    role = "LANDLORD",
+                    email = newLEmail,
+                    phoneNumber = newLPhone,
+                    isApproved = true,
+                    username = if (newLUsername.isBlank()) newLName.lowercase().replace(" ", "") else newLUsername,
+                    password = if (newLPassword.isBlank()) "password" else newLPassword
+                )
+                finalLandlordId = repository.insertUser(user).toInt()
+            }
+
+            var finalAgentId = selectedAgentId
+            if (assignNewAgent && newAName.isNotBlank() && newAEmail.isNotBlank()) {
+                val user = User(
+                    name = newAName,
+                    role = "AGENT",
+                    email = newAEmail,
+                    phoneNumber = newAPhone,
+                    isApproved = true,
+                    username = if (newAUsername.isBlank()) newAName.lowercase().replace(" ", "") else newAUsername,
+                    password = if (newAPassword.isBlank()) "password" else newAPassword
+                )
+                finalAgentId = repository.insertUser(user).toInt()
+            }
+
+            var finalTenantId = selectedTenantId
+            if (assignNewTenant && newTName.isNotBlank() && newTEmail.isNotBlank()) {
+                val user = User(
+                    name = newTName,
+                    role = "TENANT",
+                    email = newTEmail,
+                    phoneNumber = newTPhone,
+                    isApproved = true,
+                    username = if (newTUsername.isBlank()) newTName.lowercase().replace(" ", "") else newTUsername,
+                    password = if (newTPassword.isBlank()) "password" else newTPassword
+                )
+                finalTenantId = repository.insertUser(user).toInt()
+            }
+
+            repository.insertProperty(
+                Property(
+                    name = name,
+                    address = address,
+                    landlordId = finalLandlordId,
+                    agentId = finalAgentId,
+                    tenantId = finalTenantId,
+                    rentAmount = rentAmount,
+                    outstandingRent = rentAmount,
+                    propertyType = propertyType,
+                    unitsCount = unitsCount
+                )
+            )
+        }
+    }
+
+    // Super Admin: Delete/Remove property asset
+    fun deletePropertyDirectly(propertyId: Int) {
+        viewModelScope.launch {
+            repository.deleteProperty(propertyId)
+        }
+    }
+
+    // Super Admin: Directly add fully approved user
+    fun addUserDirectly(name: String, email: String, role: String, phone: String, username: String, password: String) {
+        viewModelScope.launch {
+            val finalUsername = if (username.isBlank()) name.lowercase().replace(" ", "") else username
+            val finalPassword = if (password.isBlank()) "password" else password
+            val user = User(
+                name = name,
+                role = role,
+                email = email,
+                phoneNumber = phone,
+                isApproved = true,
+                username = finalUsername,
+                password = finalPassword
+            )
+            repository.insertUser(user)
         }
     }
 }

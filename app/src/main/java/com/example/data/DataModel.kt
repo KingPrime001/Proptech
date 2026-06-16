@@ -35,7 +35,8 @@ data class Property(
     val rentAmount: Double,
     val outstandingRent: Double,
     val managementFeePercentage: Double = 0.0,
-    val propertyType: String = "Residential"
+    val propertyType: String = "Residential",
+    val unitsCount: Int = 1
 )
 
 @Entity(tableName = "complaints")
@@ -121,6 +122,9 @@ interface PropertyDao {
 
     @Query("DELETE FROM users WHERE id = :id")
     suspend fun deleteUserById(id: Int)
+
+    @Query("DELETE FROM properties WHERE id = :id")
+    suspend fun deletePropertyById(id: Int)
 
     @Query("UPDATE properties SET tenantId = 0 WHERE tenantId = :tenantId")
     suspend fun resetPropertyTenant(tenantId: Int)
@@ -215,7 +219,7 @@ interface PropertyDao {
         Chat::class,
         Notice::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -263,6 +267,10 @@ class PropertyRepository(private val propertyDao: PropertyDao) {
     suspend fun deleteUser(id: Int) {
         propertyDao.deleteUserById(id)
         propertyDao.resetPropertyTenant(id)
+    }
+    
+    suspend fun deleteProperty(id: Int) {
+        propertyDao.deletePropertyById(id)
     }
     
     suspend fun insertProperty(property: Property) = propertyDao.insertProperty(property)
@@ -334,6 +342,23 @@ class PropertyRepository(private val propertyDao: PropertyDao) {
                 )
             ).toInt()
 
+            val tenant3Id = propertyDao.insertUser(
+                User(
+                    name = "Timothy Cole",
+                    role = "TENANT",
+                    email = "timothy@propease.com",
+                    phoneNumber = "+1 555-0994",
+                    isChatEnabled = true,
+                    gender = "Male",
+                    workAddress = "Mainland Tech Hub, Suite 12",
+                    tenancyPeriod = "9 Months (Apr - Dec)",
+                    amountPaidPeriod = 2100.0,
+                    leaseEndTimestamp = System.currentTimeMillis() + 120 * 24 * 60 * 60 * 1000L, // ~120 days left
+                    username = "timothy",
+                    password = "password"
+                )
+            ).toInt()
+
             // Seed property
             val propId1 = propertyDao.insertProperty(
                 Property(
@@ -345,7 +370,8 @@ class PropertyRepository(private val propertyDao: PropertyDao) {
                     rentAmount = 1450.0,
                     outstandingRent = 1450.0,
                     managementFeePercentage = 10.0,
-                    propertyType = "Residential"
+                    propertyType = "Residential",
+                    unitsCount = 4
                 )
             ).toInt()
 
@@ -355,11 +381,12 @@ class PropertyRepository(private val propertyDao: PropertyDao) {
                     address = "12 Maple Drive, Crescent Valley",
                     landlordId = landlordId,
                     agentId = managerId,
-                    tenantId = 0, // Unoccupied, ready to show
+                    tenantId = tenant2Id, // Assigned to Sarah
                     rentAmount = 3200.0,
                     outstandingRent = 0.0,
                     managementFeePercentage = 8.0,
-                    propertyType = "Commercial"
+                    propertyType = "Commercial",
+                    unitsCount = 12
                 )
             ).toInt()
 

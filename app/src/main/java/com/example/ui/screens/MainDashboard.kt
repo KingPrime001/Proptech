@@ -257,7 +257,8 @@ fun MainDashboard(viewModel: PropertyViewModel) {
                             viewModel.login(u)
                         }
                     },
-                    onRegisterClick = { showRegisterDialog = true }
+                    onRegisterClick = { showRegisterDialog = true },
+                    viewModel = viewModel
                 )
             } else {
                 // Main Multi-Role Switchboard
@@ -344,8 +345,7 @@ fun PropEaseBottomNavBar(
                 Triple("home", "Portfolio", Icons.Filled.Business),
                 Triple("complaints", "Maintenance", Icons.Filled.Engineering),
                 Triple("payments", "Finances", Icons.Filled.AccountBalanceWallet),
-                Triple("chat", "Tenant Chat", Icons.Filled.Comment),
-                Triple("chat_perms", "Permissions", Icons.Filled.CancelPresentation)
+                Triple("chat", "Tenant Chat", Icons.Filled.Comment)
             )
             "SUPER_ADMIN" -> listOf(
                 Triple("home", "Approvals", Icons.Filled.Campaign),
@@ -385,7 +385,8 @@ fun PropEaseBottomNavBar(
 fun LoginScreen(
     users: List<User>,
     onUserSelected: (User) -> Unit,
-    onRegisterClick: () -> Unit
+    onRegisterClick: () -> Unit,
+    viewModel: PropertyViewModel
 ) {
     var selectedRole by remember { mutableStateOf("TENANT") }
     var dropdownExpanded by remember { mutableStateOf(false) }
@@ -406,7 +407,7 @@ fun LoginScreen(
             contentAlignment = Alignment.Center
         ) {
             Image(
-                painter = painterResource(id = R.drawable.propease_app_logo_1779791773691),
+                painter = painterResource(id = R.drawable.propease_logo_1781080490079),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
@@ -604,6 +605,45 @@ fun LoginScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val adminUser = users.firstOrNull { it.role == "SUPER_ADMIN" }
+                                if (adminUser != null) {
+                                    onUserSelected(adminUser)
+                                } else {
+                                    viewModel.login(
+                                        User(
+                                            id = 1,
+                                            name = "Super Admin",
+                                            role = "SUPER_ADMIN",
+                                            email = "admin@propease.com",
+                                            phoneNumber = "000-000-0000",
+                                            username = "admin",
+                                            password = "password",
+                                            isApproved = true
+                                        )
+                                    )
+                                }
+                            }
+                            .testTag("super_admin_bypass_button"),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFDC2626)),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp).fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Filled.AdminPanelSettings, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("🛡️ ACCESS SUPER ADMIN CONSOLE DIRECTLY", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                     }
                 }
@@ -839,8 +879,10 @@ fun LoginScreen(
                         }
                     }
                 }
-                
-                Spacer(modifier = Modifier.height(48.dp))
+            }
+            
+            item {
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }
@@ -1613,6 +1655,9 @@ fun TenantDashboard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TenantComplaintsScreen(viewModel: PropertyViewModel, complaints: List<Complaint>, propertyId: Int) {
+    val currentUserState by viewModel.currentUser.collectAsStateWithLifecycle()
+    val activeUser = currentUserState
+    
     var showDialog by remember { mutableStateOf(false) }
     var title by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("Plumbing") }
@@ -1909,6 +1954,312 @@ fun TenantComplaintsScreen(viewModel: PropertyViewModel, complaints: List<Compla
                             Text(lbl, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color.Gray)
                             Spacer(modifier = Modifier.height(4.dp))
                             Text("$cnt", fontSize = 18.sp, fontWeight = FontWeight.Black, color = col)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // -------------------------------------------------------------------------
+            // EXPENSES VS BUDGET TRACKER CARD (SHARED PREFS PERSISTENCE)
+            // -------------------------------------------------------------------------
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val sharedPrefs = remember { context.getSharedPreferences("complaints_budget_tracker_prefs", android.content.Context.MODE_PRIVATE) }
+            
+            var budgetInput by remember { mutableStateOf(sharedPrefs.getFloat("budget_input", 500000f).toString()) }
+            var budgetPeriod by remember { mutableStateOf(sharedPrefs.getString("budget_period", "Annual") ?: "Annual") } // "Monthly" or "Annual"
+            var savedExpensesStr by remember { mutableStateOf(sharedPrefs.getString("expenses_list", "") ?: "") }
+            
+            var isEditingBudget by remember { mutableStateOf(false) }
+            
+            // New Expense Inputs
+            var tenantNameInput by remember(activeUser) { mutableStateOf(activeUser?.name ?: "") }
+            var expenseCostInput by remember { mutableStateOf("") }
+            var expenseDescInput by remember { mutableStateOf("") }
+            var expenseCategoryInput by remember { mutableStateOf("Repairs") } // "Repairs" or "Facility Management"
+            var expenseSectionExpanded by remember { mutableStateOf(false) }
+            var expenseTrackerExpanded by remember { mutableStateOf(true) }
+            
+            // Helper models and parsers
+            val expenseList = remember(savedExpensesStr, activeUser) {
+                if (savedExpensesStr.isEmpty()) emptyList()
+                else savedExpensesStr.split(";").mapNotNull { row ->
+                    val parts = row.split("|")
+                    if (parts.size >= 4) {
+                        val tName = parts[0]
+                        if (activeUser != null && activeUser.role == "TENANT" && !tName.equals(activeUser.name, ignoreCase = true)) {
+                            null
+                        } else {
+                            Triple(parts[0], parts[1], parts[2] to (parts[3].toDoubleOrNull() ?: 0.0))
+                        }
+                    } else null
+                }
+            }
+            
+            // Calculate real-time stats
+            val currentBudget = budgetInput.toFloatOrNull() ?: 0f
+            val totalExpenseSum = expenseList.sumOf { it.third.second }
+            val remainingBalance = currentBudget - totalExpenseSum
+            val percentSpent = if (currentBudget > 0) (totalExpenseSum / currentBudget) * 100 else 0.0
+            
+            Card(
+                modifier = Modifier.fillMaxWidth().testTag("tenant_expense_budget_card"),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Header with toggle collapse
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { expenseTrackerExpanded = !expenseTrackerExpanded },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.AccountBalanceWallet, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Text("Repairs & Facility Budget Tracker", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        }
+                        Icon(if (expenseTrackerExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                    
+                    if (expenseTrackerExpanded) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        
+                        // Budget Info Bar
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("Budget Limits", fontSize = 10.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                                if (isEditingBudget) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedTextField(
+                                            value = budgetInput,
+                                            onValueChange = { budgetInput = it },
+                                            label = { Text("Limit") },
+                                            modifier = Modifier.width(90.dp).height(50.dp),
+                                            singleLine = true,
+                                            textStyle = TextStyle(fontSize = 11.sp),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                                        )
+                                        // Annual/Monthly Toggle Button
+                                        Button(
+                                            onClick = {
+                                                budgetPeriod = if (budgetPeriod == "Annual") "Monthly" else "Annual"
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 6.dp),
+                                            shape = RoundedCornerShape(4.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer),
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text(budgetPeriod, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        IconButton(onClick = {
+                                            sharedPrefs.edit()
+                                                .putFloat("budget_input", budgetInput.toFloatOrNull() ?: 0f)
+                                                .putString("budget_period", budgetPeriod)
+                                                .apply()
+                                            isEditingBudget = false
+                                        }) {
+                                            Icon(Icons.Filled.Check, null, tint = Color.Green, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                } else {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("₦" + String.format(Locale.getDefault(), "%,.2f", currentBudget), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(budgetPeriod.uppercase(), fontSize = 8.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                        IconButton(onClick = { isEditingBudget = true }, modifier = Modifier.size(24.dp)) {
+                                            Icon(Icons.Filled.Edit, null, tint = Color.Gray, modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                }
+                            }
+                            
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("Budget Balance Remaining", fontSize = 10.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "₦" + String.format(Locale.getDefault(), "%,.2f", remainingBalance),
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 16.sp,
+                                    color = if (remainingBalance < 0) Color.Red else Color(0xFF10B981)
+                                )
+                            }
+                        }
+                        
+                        // Progress bar with color code
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val barColor = when {
+                                percentSpent >= 90.0 -> Color.Red
+                                percentSpent >= 50.0 -> Color(0xFFF59E0B)
+                                else -> Color(0xFF10B981)
+                            }
+                            LinearProgressIndicator(
+                                progress = (percentSpent / 100.0).toFloat().coerceIn(0f, 1f),
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                color = barColor,
+                                trackColor = barColor.copy(alpha = 0.15f)
+                            )
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Spent: ₦" + String.format(Locale.getDefault(), "%,.2f", totalExpenseSum), fontSize = 10.sp, color = Color.Gray)
+                                Text(String.format(Locale.getDefault(), "%.1f", percentSpent) + "% Used", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = barColor)
+                            }
+                        }
+                        
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        
+                        // Form to add a new Expense record
+                        if (expenseSectionExpanded) {
+                            Text("LODGE A TENANT BUDGET EXPENSE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
+                            
+                            OutlinedTextField(
+                                value = tenantNameInput,
+                                onValueChange = { tenantNameInput = it },
+                                label = { Text("Tenant occupant name") },
+                                textStyle = TextStyle(fontSize = 12.sp),
+                                leadingIcon = { Icon(Icons.Filled.Person, null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = expenseDescInput,
+                                    onValueChange = { expenseDescInput = it },
+                                    label = { Text("Leasehold item description") },
+                                    textStyle = TextStyle(fontSize = 12.sp),
+                                    leadingIcon = { Icon(Icons.Filled.Description, null, modifier = Modifier.size(16.dp)) },
+                                    modifier = Modifier.weight(1.3f)
+                                )
+                                OutlinedTextField(
+                                    value = expenseCostInput,
+                                    onValueChange = { expenseCostInput = it },
+                                    label = { Text("Amount spent") },
+                                    textStyle = TextStyle(fontSize = 12.sp),
+                                    leadingIcon = { Icon(Icons.Filled.AccountBalance, null, modifier = Modifier.size(16.dp)) },
+                                    modifier = Modifier.weight(1f),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                                )
+                            }
+                            
+                            // Category Select Grid
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Category:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
+                                listOf("Repairs", "Facility Management").forEach { cat ->
+                                    val isSelected = expenseCategoryInput == cat
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = { expenseCategoryInput = cat },
+                                        label = { Text(cat, fontSize = 10.sp) }
+                                    )
+                                }
+                            }
+                            
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        expenseSectionExpanded = false
+                                        tenantNameInput = ""
+                                        expenseDescInput = ""
+                                        expenseCostInput = ""
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.primary),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Dismiss", fontSize = 11.sp)
+                                }
+                                
+                                Button(
+                                    onClick = {
+                                        val costVal = expenseCostInput.toDoubleOrNull() ?: 0.0
+                                        if (tenantNameInput.isNotBlank() && expenseDescInput.isNotBlank() && costVal > 0) {
+                                            val newRow = "${tenantNameInput.trim()}|${expenseDescInput.trim()}|${expenseCategoryInput}|${costVal}"
+                                            val newListStr = if (savedExpensesStr.isEmpty()) newRow else "$savedExpensesStr;$newRow"
+                                            sharedPrefs.edit().putString("expenses_list", newListStr).apply()
+                                            savedExpensesStr = newListStr
+                                            
+                                            // Reset fields
+                                            tenantNameInput = ""
+                                            expenseDescInput = ""
+                                            expenseCostInput = ""
+                                            expenseSectionExpanded = false
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.weight(1.5f)
+                                ) {
+                                    Icon(Icons.Filled.Check, null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Publish Expense", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        } else {
+                            Button(
+                                onClick = { expenseSectionExpanded = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.AddCard, null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Lodge Repairs / Facility Spent", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        
+                        // Scrollable list of spending entries
+                        if (expenseList.isNotEmpty()) {
+                            Text("TICKET SPENDING ENTRIES (${expenseList.size})", fontSize = 10.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                expenseList.forEachIndexed { idx, item ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))
+                                            .padding(8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(item.first, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                            Text(item.second, fontSize = 10.sp, color = Color.DarkGray)
+                                            Text(item.third.first.uppercase(), fontSize = 8.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold)
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text("₦" + String.format(Locale.getDefault(), "%,.2f", item.third.second), fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color.Red)
+                                            IconButton(
+                                                onClick = {
+                                                    val partsMutable = savedExpensesStr.split(";").toMutableList()
+                                                    if (idx in partsMutable.indices) {
+                                                        partsMutable.removeAt(idx)
+                                                    }
+                                                    val res = partsMutable.joinToString(";")
+                                                    sharedPrefs.edit().putString("expenses_list", res).apply()
+                                                    savedExpensesStr = res
+                                                },
+                                                modifier = Modifier.size(20.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Close, "Delete", tint = Color.Gray, modifier = Modifier.size(12.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -2951,15 +3302,22 @@ fun ChatWindow(viewModel: PropertyViewModel) {
     val activeUser = userState ?: return
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        if (activeUser.role == "TENANT") {
+        if (activeUser.role == "AGENT") {
             val allUsers by viewModel.allUsers.collectAsStateWithLifecycle()
             val tenants = allUsers.filter { it.role == "TENANT" }
+            val selectedTenantId by viewModel.selectedTenantIdForAgent.collectAsStateWithLifecycle()
+            val activeTenant = tenants.firstOrNull { it.id == selectedTenantId } ?: tenants.firstOrNull()
             var dropdownExpanded by remember { mutableStateOf(false) }
+
+            if (activeTenant != null && selectedTenantId == null) {
+                // Initialize selection
+                viewModel.selectTenantForAgentChat(activeTenant.id)
+            }
             
             Card(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.15f)),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.15f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f))
             ) {
                 Row(
                     modifier = Modifier.padding(12.dp).fillMaxWidth(),
@@ -2969,20 +3327,20 @@ fun ChatWindow(viewModel: PropertyViewModel) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Filled.Person,
-                            contentDescription = "Active Tenant Identity",
-                            tint = MaterialTheme.colorScheme.primary,
+                            contentDescription = "Active Chat Tenant",
+                            tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "Active Tenant Profile",
+                                text = "Active Chat Recipient",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.secondary
                             )
                             Text(
-                                text = activeUser.name,
+                                text = activeTenant?.name ?: "No Tenant Selected",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -2994,9 +3352,9 @@ fun ChatWindow(viewModel: PropertyViewModel) {
                         OutlinedButton(
                             onClick = { dropdownExpanded = true },
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.testTag("select_active_tenant_btn")
+                            modifier = Modifier.testTag("agent_select_tenant_btn")
                         ) {
-                            Text("Select Tenant", fontSize = 12.sp)
+                            Text("Change Target", fontSize = 12.sp)
                             Icon(Icons.Filled.ArrowDropDown, null, modifier = Modifier.size(16.dp))
                         }
                         
@@ -3009,9 +3367,9 @@ fun ChatWindow(viewModel: PropertyViewModel) {
                                     text = { 
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(
-                                                imageVector = if (tenant.id == activeUser.id) Icons.Filled.Check else Icons.Filled.Person,
+                                                imageVector = if (tenant.id == activeTenant?.id) Icons.Filled.Check else Icons.Filled.Person,
                                                 contentDescription = null,
-                                                tint = if (tenant.id == activeUser.id) MaterialTheme.colorScheme.primary else Color.Gray,
+                                                tint = if (tenant.id == activeTenant?.id) MaterialTheme.colorScheme.secondary else Color.Gray,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
@@ -3023,15 +3381,26 @@ fun ChatWindow(viewModel: PropertyViewModel) {
                                     },
                                     onClick = {
                                         dropdownExpanded = false
-                                        viewModel.switchUserWithoutTabReset(tenant)
+                                        viewModel.selectTenantForAgentChat(tenant.id)
                                     },
-                                    modifier = Modifier.testTag("select_tenant_option_${tenant.name.replace(" ", "_")}")
+                                    modifier = Modifier.testTag("agent_select_tenant_option_${tenant.name.replace(" ", "_")}")
                                 )
                             }
                         }
                     }
                 }
             }
+        }
+
+        val allUsersForBanner by viewModel.allUsers.collectAsStateWithLifecycle()
+        val selectedTenantIdForBanner by viewModel.selectedTenantIdForAgent.collectAsStateWithLifecycle()
+        val tenantsForBanner = allUsersForBanner.filter { it.role == "TENANT" }
+        val activeTenantForBanner = tenantsForBanner.firstOrNull { it.id == selectedTenantIdForBanner } ?: tenantsForBanner.firstOrNull()
+
+        val partnerName = if (activeUser.role == "TENANT") {
+            "Marcus Vance (Property Agent/Manager)"
+        } else {
+            "${activeTenantForBanner?.name ?: "Tenant"} (Tenant Rent Occupant)"
         }
 
         // Top Banner illustrating who we are talking to
@@ -3059,7 +3428,7 @@ fun ChatWindow(viewModel: PropertyViewModel) {
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = if (activeUser.role == "TENANT") " Marcus Vance (Property Agent/Manager)" else "Alex Rivera (Greenwood Tenant)",
+                        text = partnerName,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
                     )
@@ -3206,6 +3575,22 @@ fun AgentDashboard(
     var tenantsCollapsed by remember { mutableStateOf(false) }
     var landlordsCollapsed by remember { mutableStateOf(false) }
     var expandedLandlords by remember { mutableStateOf(setOf<Int>()) }
+    var tenantSortOrder by remember { mutableStateOf("NAME") } // "NAME", "RENT", "MONTH"
+
+    val tenants = remember(allUsers) { allUsers.filter { it.role == "TENANT" } }
+    val sortedTenants = remember(tenants, tenantSortOrder, properties) {
+        when (tenantSortOrder) {
+            "RENT" -> tenants.sortedByDescending { t ->
+                if (t.amountPaidPeriod > 0.0) t.amountPaidPeriod else (properties.firstOrNull { it.tenantId == t.id }?.rentAmount ?: 0.0)
+            }
+            "MONTH" -> tenants.sortedByDescending { t ->
+                val period = t.tenancyPeriod
+                val num = period.trim().split(" ").firstOrNull()?.toIntOrNull() ?: 0
+                num
+            }
+            else -> tenants.sortedBy { t -> t.name }
+        }
+    }
 
     if (showAddTenantDialog) {
         AgentAddTenantDialog(
@@ -4468,6 +4853,42 @@ fun AgentDashboard(
 
                 if (!tenantsCollapsed) {
                     item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Sort Directory:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
+                            
+                            FilterChip(
+                                selected = tenantSortOrder == "RENT",
+                                onClick = { tenantSortOrder = "RENT" },
+                                label = { Text("Rent Amount", fontSize = 11.sp) },
+                                leadingIcon = if (tenantSortOrder == "RENT") {
+                                    { Icon(Icons.Filled.ArrowDownward, null, modifier = Modifier.size(12.dp)) }
+                                } else null,
+                                modifier = Modifier.testTag("sort_tenants_rent")
+                            )
+                            
+                            FilterChip(
+                                selected = tenantSortOrder == "MONTH",
+                                onClick = { tenantSortOrder = "MONTH" },
+                                label = { Text("Duration/Period", fontSize = 11.sp) },
+                                leadingIcon = if (tenantSortOrder == "MONTH") {
+                                    { Icon(Icons.Filled.ArrowDownward, null, modifier = Modifier.size(12.dp)) }
+                                } else null,
+                                modifier = Modifier.testTag("sort_tenants_month")
+                            )
+                            
+                            FilterChip(
+                                selected = tenantSortOrder == "NAME",
+                                onClick = { tenantSortOrder = "NAME" },
+                                label = { Text("Alphabetical", fontSize = 11.sp) },
+                                modifier = Modifier.testTag("sort_tenants_name")
+                            )
+                        }
+                    }
+                    item {
                         val tenants = allUsers.filter { it.role == "TENANT" }
                         var droplistExpanded by remember { mutableStateOf(false) }
                         
@@ -4543,8 +4964,7 @@ fun AgentDashboard(
                         }
                     }
 
-                    val tenants = allUsers.filter { it.role == "TENANT" }
-                    if (tenants.isEmpty()) {
+                    if (sortedTenants.isEmpty()) {
                         item {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
@@ -4560,7 +4980,7 @@ fun AgentDashboard(
                             }
                         }
                     } else {
-                        items(tenants) { tenant ->
+                        items(sortedTenants) { tenant ->
                             val rentedProp = properties.firstOrNull { it.tenantId == tenant.id }
                             Card(
                                 modifier = Modifier
@@ -7728,6 +8148,7 @@ fun LandlordDashboard(
 fun LandlordFinancialReport(payments: List<Payment>, properties: List<Property>) {
     val totalPaidByTenants = payments.sumOf { it.amount }
     val totalDisbursedToLandlord = payments.sumOf { it.pushedToLandlordAmount }
+    var disbursementLogsExpanded by remember { mutableStateOf(false) }
     
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -7845,88 +8266,113 @@ fun LandlordFinancialReport(payments: List<Payment>, properties: List<Property>)
 
         item {
             Spacer(modifier = Modifier.height(8.dp))
-            Text("Detailed Disbursement Logs", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text("Itemized payouts showing management fee deductions and final landlord yields.", fontSize = 12.sp, color = Color.Gray)
-        }
-
-        if (payments.isEmpty()) {
-            item {
-                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text("No disbursement entries recorded for your properties.", color = Color.Gray, fontSize = 13.sp)
-                }
-            }
-        } else {
-            items(payments) { pay ->
-                val prop = properties.firstOrNull { it.id == pay.propertyId }
-                val feePct = prop?.managementFeePercentage ?: 0.0
-                val calculatedFee = pay.amount * (feePct / 100.0)
-                val netRemaining = pay.amount - calculatedFee
-
-                Card(
-                    modifier = Modifier.fillMaxWidth().testTag("landlord_payout_item_${pay.id}"),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.1f))
+            Card(
+                modifier = Modifier.fillMaxWidth().clickable { disbursementLogsExpanded = !disbursementLogsExpanded }.testTag("toggle_disbursement_logs_btn"),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp).fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(prop?.name ?: "Property Unit", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text("Ref: ${pay.reference}", fontSize = 11.sp, color = Color.Gray)
-                            }
-
-                            if (pay.isDisbursed) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0xFFD1E7DD))
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text("RECEIVED", color = Color(0xFF0F5132), fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
-                                }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0xFFFFF3CD))
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text("HELD BY AGENT", color = Color(0xFF664D03), fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.08f))
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Tenant Rent Amount Paid:", fontSize = 12.sp, color = Color.Gray)
-                            Text("$%.2f".format(Locale.US, pay.amount), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        }
-                        Row(modifier = Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Agent Management Fee (${"%.1f".format(Locale.US, feePct)}%):", fontSize = 12.sp, color = Color.Gray)
-                            Text("-$%.2f".format(Locale.US, calculatedFee), fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-                        }
-                        Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Your Yield (Net Payout):", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                "$%.2f".format(Locale.US, if (pay.isDisbursed) pay.pushedToLandlordAmount else netRemaining),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (pay.isDisbursed) Color(0xFF0F5132) else MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Detailed Disbursement Logs", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Text(
-                            text = "Timestamp: " + SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(pay.timestamp)),
-                            fontSize = 9.sp,
+                            text = "Itemized payouts showing management fee deductions and final landlord yields.",
+                            fontSize = 11.sp,
                             color = Color.Gray
                         )
+                    }
+                    Icon(
+                        imageVector = if (disbursementLogsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = "Toggle logs toggle",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
+        if (disbursementLogsExpanded) {
+            if (payments.isEmpty()) {
+                item {
+                    Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text("No disbursement entries recorded for your properties.", color = Color.Gray, fontSize = 13.sp)
+                    }
+                }
+            } else {
+                items(payments) { pay ->
+                    val prop = properties.firstOrNull { it.id == pay.propertyId }
+                    val feePct = prop?.managementFeePercentage ?: 0.0
+                    val calculatedFee = pay.amount * (feePct / 100.0)
+                    val netRemaining = pay.amount - calculatedFee
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth().testTag("landlord_payout_item_${pay.id}"),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.1f))
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(prop?.name ?: "Property Unit", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Text("Ref: ${pay.reference}", fontSize = 11.sp, color = Color.Gray)
+                                }
+
+                                if (pay.isDisbursed) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(0xFFD1E7DD))
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("RECEIVED", color = Color(0xFF0F5132), fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(0xFFFFF3CD))
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("HELD BY AGENT", color = Color(0xFF664D03), fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.08f))
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Tenant Rent Amount Paid:", fontSize = 12.sp, color = Color.Gray)
+                                Text("$%.2f".format(Locale.US, pay.amount), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
+                            Row(modifier = Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Agent Management Fee (${"%.1f".format(Locale.US, feePct)}%):", fontSize = 12.sp, color = Color.Gray)
+                                Text("-$%.2f".format(Locale.US, calculatedFee), fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                            }
+                            Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Your Yield (Net Payout):", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "$%.2f".format(Locale.US, if (pay.isDisbursed) pay.pushedToLandlordAmount else netRemaining),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (pay.isDisbursed) Color(0xFF0F5132) else MaterialTheme.colorScheme.primary
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Timestamp: " + SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(pay.timestamp)),
+                                fontSize = 9.sp,
+                                color = Color.Gray
+                            )
+                        }
                     }
                 }
             }
@@ -7943,6 +8389,7 @@ fun LandlordNoticesScreen(viewModel: PropertyViewModel, notices: List<Notice>) {
     var rawText by remember { mutableStateOf("") }
     var isPaymentDemand by remember { mutableStateOf(false) }
     var demandValue by remember { mutableStateOf("1500") }
+    var feedExpanded by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Text("Administrative Agent Dispatcher", fontWeight = FontWeight.Bold, fontSize = 20.sp)
@@ -8013,80 +8460,108 @@ fun LandlordNoticesScreen(viewModel: PropertyViewModel, notices: List<Notice>) {
         }
 
         Spacer(modifier = Modifier.height(16.dp))
-        Text("Historical Dispatches Feed", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-        Spacer(modifier = Modifier.height(8.dp))
-
-        val filterNotices = notices.filter { it.type == "LANDLORD_NOTICE" || it.type == "PAY_RES_DEMAND" || it.type == "DEMAND_NOTICE" }
-
-        if (filterNotices.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No communications registered in feed.", color = Color.Gray)
+        
+        Card(
+            modifier = Modifier.fillMaxWidth().clickable { feedExpanded = !feedExpanded }.testTag("toggle_notices_feed_btn"),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Historical Dispatches Feed", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("Past payouts, communications, and emergency requests.", fontSize = 11.sp, color = Color.Gray)
+                }
+                Icon(
+                    imageVector = if (feedExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = "Toggle dispatches feed",
+                    tint = MaterialTheme.colorScheme.primary
+                )
             }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(filterNotices) { log ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().testTag("notices_feed_item_${log.id}"),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = if (log.type == "PAY_RES_DEMAND") {
-                                        "Payout Demand (₦${log.linkedAmount})"
-                                    } else if (log.type == "DEMAND_NOTICE") {
-                                        "📢 Tenant Rent Demand (₦${log.linkedAmount})"
-                                    } else {
-                                        log.title
-                                    },
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = if (log.type == "PAY_RES_DEMAND") {
-                                        Color(0xFFC0392B)
-                                    } else if (log.type == "DEMAND_NOTICE") {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    }
-                                )
+        }
 
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(
-                                            when (log.status) {
-                                                "PENDING" -> MaterialTheme.colorScheme.errorContainer
-                                                "ACCEPTED" -> Color(0xFFD1E7DD)
-                                                else -> Color(0xFFE2E8F0)
-                                            }
-                                        )
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (feedExpanded) {
+            val filterNotices = notices.filter { it.type == "LANDLORD_NOTICE" || it.type == "PAY_RES_DEMAND" || it.type == "DEMAND_NOTICE" }
+
+            if (filterNotices.isEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Text("No communications registered in feed.", color = Color.Gray)
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(filterNotices) { log ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth().testTag("notices_feed_item_${log.id}"),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = log.status,
-                                        fontSize = 10.sp,
+                                        text = if (log.type == "PAY_RES_DEMAND") {
+                                            "Payout Demand (₦${log.linkedAmount})"
+                                        } else if (log.type == "DEMAND_NOTICE") {
+                                            "📢 Tenant Rent Demand (₦${log.linkedAmount})"
+                                        } else {
+                                            log.title
+                                        },
                                         fontWeight = FontWeight.Bold,
-                                        color = when (log.status) {
-                                            "PENDING" -> MaterialTheme.colorScheme.error
-                                            "ACCEPTED" -> Color(0xFF0F5132)
-                                            else -> Color.Gray
+                                        fontSize = 15.sp,
+                                        color = if (log.type == "PAY_RES_DEMAND") {
+                                            Color(0xFFC0392B)
+                                        } else if (log.type == "DEMAND_NOTICE") {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
                                         }
                                     )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(
+                                                when (log.status) {
+                                                    "PENDING" -> MaterialTheme.colorScheme.errorContainer
+                                                    "ACCEPTED" -> Color(0xFFD1E7DD)
+                                                    else -> Color(0xFFE2E8F0)
+                                                }
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = log.status,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = when (log.status) {
+                                                "PENDING" -> MaterialTheme.colorScheme.error
+                                                "ACCEPTED" -> Color(0xFF0F5132)
+                                                else -> Color.Gray
+                                            }
+                                        )
+                                    }
                                 }
+                                
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(log.message, fontSize = 13.sp, color = Color.DarkGray)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Dispatched: " + SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(log.timestamp)),
+                                    fontSize = 10.sp,
+                                    color = Color.LightGray
+                                )
                             }
-                            
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(log.message, fontSize = 13.sp, color = Color.DarkGray)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Dispatched: " + SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(log.timestamp)),
-                                fontSize = 10.sp,
-                                color = Color.LightGray
-                            )
                         }
                     }
                 }
@@ -8111,6 +8586,7 @@ fun SuperAdminDashboard(
     var searchQuery by remember { mutableStateOf("") }
     var selectedRoleFilter by remember { mutableStateOf("ALL") }
     var activeEditUser by remember { mutableStateOf<User?>(null) }
+    var activeDirectoryType by remember { mutableStateOf<String?>(null) } // "TENANT", "AGENT", "LANDLORD", "PROPERTY", "UNIT"
     
     // Admin Edit Dialog
     if (activeEditUser != null) {
@@ -8120,6 +8596,7 @@ fun SuperAdminDashboard(
         var editPhone by remember { mutableStateOf(user.phoneNumber) }
         var editRole by remember { mutableStateOf(user.role) }
         var editApproved by remember { mutableStateOf(user.isApproved) }
+        var editIsChatEnabled by remember { mutableStateOf(user.isChatEnabled) }
         var editUsername by remember { mutableStateOf(user.username) }
         var editPassword by remember { mutableStateOf(user.password) }
         var editSuccessMessage by remember { mutableStateOf(false) }
@@ -8208,6 +8685,20 @@ fun SuperAdminDashboard(
                         )
                     }
 
+                    if (editRole == "TENANT") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Chat Access Permission", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Switch(
+                                checked = editIsChatEnabled,
+                                onCheckedChange = { editIsChatEnabled = it }
+                            )
+                        }
+                    }
+
                     HorizontalDivider(color = Color.LightGray.copy(alpha = 0.5f))
                     Text("Administrative Utilities", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     
@@ -8284,7 +8775,7 @@ fun SuperAdminDashboard(
                     }
                     Button(
                         onClick = {
-                            viewModel.updateUserFromAdmin(user.id, editName, editEmail, editRole, editPhone, editApproved, editUsername, editPassword)
+                            viewModel.updateUserFromAdmin(user.id, editName, editEmail, editRole, editPhone, editApproved, editUsername, editPassword, editIsChatEnabled)
                             editSuccessMessage = true
                         }
                     ) {
@@ -8297,6 +8788,383 @@ fun SuperAdminDashboard(
             dismissButton = {
                 TextButton(onClick = { activeEditUser = null }) {
                     Text("Close")
+                }
+            }
+        )
+    }
+
+    // Comprehensive Active Directory Management Pane
+    if (activeDirectoryType != null) {
+        val dir = activeDirectoryType!!
+        var showAddForm by remember { mutableStateOf(false) }
+        var resetLinkMessage by remember { mutableStateOf("") }
+        
+        // Add User form state fields
+        var newName by remember { mutableStateOf("") }
+        var newEmail by remember { mutableStateOf("") }
+        var newPhone by remember { mutableStateOf("") }
+        var newUsername by remember { mutableStateOf("") }
+        var newPassword by remember { mutableStateOf("") }
+        
+        // Add Property/Unit form state fields
+        var propName by remember { mutableStateOf("") }
+        var propAddress by remember { mutableStateOf("") }
+        var propRent by remember { mutableStateOf("1200") }
+        var propType by remember { mutableStateOf("Residential") }
+        var propLandlordId by remember { mutableStateOf(0) }
+        var propAgentId by remember { mutableStateOf(0) }
+        var propTenantId by remember { mutableStateOf(0) }
+        
+        var lDropdown by remember { mutableStateOf(false) }
+        var aDropdown by remember { mutableStateOf(false) }
+        var tDropdown by remember { mutableStateOf(false) }
+        var ptDropdown by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { activeDirectoryType = null },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(
+                        imageVector = when (dir) {
+                            "TENANT" -> Icons.Filled.Group
+                            "AGENT" -> Icons.Filled.SupportAgent
+                            "LANDLORD" -> Icons.Filled.RealEstateAgent
+                            "PROPERTY" -> Icons.Filled.Business
+                            else -> Icons.Filled.HomeWork
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text("Manage system ${dir}s", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                }
+            },
+            text = {
+                Box(modifier = Modifier.width(500.dp).heightIn(max = 500.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Central authority directory for viewing, adding, removing, and resetting accounts.",
+                            fontSize = 11.sp,
+                            color = Color.Gray,
+                            modifier = Modifier.padding(bottom = 12.dp)
+                        )
+                        
+                        if (resetLinkMessage.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFFEFF6FF))
+                                    .padding(10.dp)
+                            ) {
+                                Column {
+                                    Text("🔑 DIRECT RESET DETAILS", fontWeight = FontWeight.Bold, fontSize = 10.sp, color = Color(0xFF1D4ED8))
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(resetLinkMessage, fontSize = 11.sp, color = Color(0xFF1D4ED8), fontWeight = FontWeight.SemiBold)
+                                    TextButton(onClick = { resetLinkMessage = "" }, modifier = Modifier.align(Alignment.End)) {
+                                        Text("Dismiss", fontSize = 10.sp, color = Color(0xFF1D4ED8))
+                                    }
+                                }
+                            }
+                        }
+
+                        Button(
+                            onClick = { showAddForm = !showAddForm },
+                            colors = ButtonDefaults.buttonColors(containerColor = if (showAddForm) Color.Gray else Color(0xFF1E1E24)),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).testTag("btn_toggle_add_${dir.lowercase()}"),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(if (showAddForm) Icons.Filled.Close else Icons.Filled.Add, null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (showAddForm) "Cancel Form" else "Add New ${dir}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+
+                        if (showAddForm) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFFF1F5F9))
+                                    .padding(12.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("New Registration Parameters", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color.DarkGray)
+                                
+                                if (dir == "TENANT" || dir == "AGENT" || dir == "LANDLORD") {
+                                    OutlinedTextField(
+                                        value = newName,
+                                        onValueChange = { newName = it },
+                                        label = { Text("Full Name", fontSize = 11.sp) },
+                                        modifier = Modifier.fillMaxWidth().testTag("add_user_name_field"),
+                                        singleLine = true
+                                    )
+                                    OutlinedTextField(
+                                        value = newEmail,
+                                        onValueChange = { newEmail = it },
+                                        label = { Text("Email Address", fontSize = 11.sp) },
+                                        modifier = Modifier.fillMaxWidth().testTag("add_user_email_field"),
+                                        singleLine = true
+                                    )
+                                    OutlinedTextField(
+                                        value = newPhone,
+                                        onValueChange = { newPhone = it },
+                                        label = { Text("Phone Number", fontSize = 11.sp) },
+                                        modifier = Modifier.fillMaxWidth().testTag("add_user_phone_field"),
+                                        singleLine = true
+                                    )
+                                    OutlinedTextField(
+                                        value = newUsername,
+                                        onValueChange = { newUsername = it },
+                                        label = { Text("Login Username", fontSize = 11.sp) },
+                                        modifier = Modifier.fillMaxWidth().testTag("add_user_username_field"),
+                                        singleLine = true
+                                    )
+                                    OutlinedTextField(
+                                        value = newPassword,
+                                        onValueChange = { newPassword = it },
+                                        label = { Text("Initial Security Password", fontSize = 11.sp) },
+                                        modifier = Modifier.fillMaxWidth().testTag("add_user_password_field"),
+                                        singleLine = true
+                                    )
+                                    Button(
+                                        onClick = {
+                                            if (newName.isNotBlank() && newEmail.isNotBlank()) {
+                                                viewModel.addUserDirectly(newName, newEmail, dir, newPhone, newUsername, newPassword)
+                                                newName = ""; newEmail = ""; newPhone = ""; newUsername = ""; newPassword = ""
+                                                showAddForm = false
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth().testTag("submit_add_user"),
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                                    ) {
+                                        Text("Register and Activate Profile", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                } else {
+                                    // ADD PROPERTY OR UNIT
+                                    OutlinedTextField(
+                                        value = propName,
+                                        onValueChange = { propName = it },
+                                        label = { Text("Title (e.g. Unit 302 / Lekki)", fontSize = 11.sp) },
+                                        modifier = Modifier.fillMaxWidth().testTag("add_prop_title"),
+                                        singleLine = true
+                                    )
+                                    OutlinedTextField(
+                                        value = propAddress,
+                                        onValueChange = { propAddress = it },
+                                        label = { Text("Full Location Address", fontSize = 11.sp) },
+                                        modifier = Modifier.fillMaxWidth().testTag("add_prop_address"),
+                                        singleLine = true
+                                    )
+                                    OutlinedTextField(
+                                        value = propRent,
+                                        onValueChange = { propRent = it },
+                                        label = { Text("Base Global Rent (\$USD/mo)", fontSize = 11.sp) },
+                                        modifier = Modifier.fillMaxWidth().testTag("add_prop_rent"),
+                                        singleLine = true
+                                    )
+                                    
+                                    Text("Unit Usage Classification", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Box {
+                                        Button(onClick = { ptDropdown = true }) { Text(propType, fontSize = 11.sp) }
+                                        DropdownMenu(expanded = ptDropdown, onDismissRequest = { ptDropdown = false }) {
+                                            listOf("Residential", "Commercial", "Office Space", "Warehouse").forEach { type ->
+                                                DropdownMenuItem(text = { Text(type, fontSize = 11.sp) }, onClick = { propType = type; ptDropdown = false })
+                                            }
+                                        }
+                                    }
+                                    
+                                    val landlords = allUsers.filter { it.role == "LANDLORD" }
+                                    val agents = allUsers.filter { it.role == "AGENT" }
+                                    val tenants = allUsers.filter { it.role == "TENANT" }
+                                    
+                                    Text("Assign Landowner (Landlord)", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Box {
+                                        Button(onClick = { lDropdown = true }) {
+                                            Text(landlords.firstOrNull { it.id == propLandlordId }?.name ?: "Select Landlord", fontSize = 11.sp)
+                                        }
+                                        DropdownMenu(expanded = lDropdown, onDismissRequest = { lDropdown = false }) {
+                                            landlords.forEach { l ->
+                                                DropdownMenuItem(text = { Text(l.name, fontSize = 11.sp) }, onClick = { propLandlordId = l.id; lDropdown = false })
+                                            }
+                                        }
+                                    }
+                                    
+                                    Text("Assign Portfolio Agent Office", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Box {
+                                        Button(onClick = { aDropdown = true }) {
+                                            Text(agents.firstOrNull { it.id == propAgentId }?.name ?: "Select Agent", fontSize = 11.sp)
+                                        }
+                                        DropdownMenu(expanded = aDropdown, onDismissRequest = { aDropdown = false }) {
+                                            agents.forEach { a ->
+                                                DropdownMenuItem(text = { Text(a.name, fontSize = 11.sp) }, onClick = { propAgentId = a.id; aDropdown = false })
+                                            }
+                                        }
+                                    }
+
+                                    Text("Assign Current Tenant (Or vacant)", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Box {
+                                        Button(onClick = { tDropdown = true }) {
+                                            Text(tenants.firstOrNull { it.id == propTenantId }?.name ?: "Vacant", fontSize = 11.sp)
+                                        }
+                                        DropdownMenu(expanded = tDropdown, onDismissRequest = { tDropdown = false }) {
+                                            tenants.forEach { t ->
+                                                DropdownMenuItem(text = { Text(t.name, fontSize = 11.sp) }, onClick = { propTenantId = t.id; tDropdown = false })
+                                            }
+                                            DropdownMenuItem(text = { Text("VACANT", fontSize = 11.sp) }, onClick = { propTenantId = 0; tDropdown = false })
+                                        }
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            if (propName.isNotBlank() && propAddress.isNotBlank()) {
+                                                val rentVal = propRent.toDoubleOrNull() ?: 1200.0
+                                                viewModel.createPropertyDirectly(propName, propAddress, propLandlordId, propAgentId, propTenantId, rentVal, propType)
+                                                propName = ""; propAddress = ""; propRent = "1200"; propLandlordId = 0; propAgentId = 0; propTenantId = 0
+                                                showAddForm = false
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth().testTag("submit_add_prop"),
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                                    ) {
+                                        Text("Deploy Property Unit Asset", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        } else {
+                            // Directory list view
+                            LazyColumn(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (dir == "TENANT" || dir == "AGENT" || dir == "LANDLORD") {
+                                    val filteredUsers = allUsers.filter { it.role == dir }
+                                    if (filteredUsers.isEmpty()) {
+                                        item {
+                                            Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                                                Text("No ${dir.lowercase()} profiles found in system.", color = Color.Gray, fontSize = 12.sp)
+                                            }
+                                        }
+                                    } else {
+                                        items(filteredUsers) { user ->
+                                            Card(
+                                                modifier = Modifier.fillMaxWidth().testTag("dir_item_${user.id}"),
+                                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                                border = BorderStroke(1.dp, Color.LightGray.copy(alpha = 0.5f))
+                                            ) {
+                                                Column(modifier = Modifier.padding(12.dp)) {
+                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(user.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                                            Text(user.email, fontSize = 11.sp, color = Color.Gray)
+                                                            if (user.phoneNumber.isNotEmpty()) {
+                                                                Text("📞 ${user.phoneNumber}", fontSize = 10.sp, color = Color.Gray)
+                                                            }
+                                                            Text("Username: ${user.username} • Secret: ${user.password}", fontSize = 11.sp, color = Color.DarkGray, fontWeight = FontWeight.SemiBold)
+                                                        }
+                                                        
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                            IconButton(
+                                                                onClick = {
+                                                                    resetLinkMessage = "Generated link for ${user.name}: https://propease.ng/reset/${user.username}?token=SA-${(100000..999999).random()}"
+                                                                },
+                                                                modifier = Modifier.size(32.dp).testTag("btn_reset_${user.id}")
+                                                            ) {
+                                                                Icon(Icons.Filled.Key, "Reset Link", tint = Color(0xFF1D4ED8), modifier = Modifier.size(16.dp))
+                                                            }
+                                                            
+                                                            IconButton(
+                                                                onClick = {
+                                                                    viewModel.deleteUserDirectly(user.id)
+                                                                },
+                                                                modifier = Modifier.size(32.dp).testTag("btn_delete_${user.id}")
+                                                            ) {
+                                                                Icon(Icons.Filled.Delete, "Delete", tint = Color.Red, modifier = Modifier.size(16.dp))
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    // PROPERTIES / UNITS
+                                    val filteredProps = properties
+                                    if (filteredProps.isEmpty()) {
+                                        item {
+                                            Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                                                Text("No properties found in system directory.", color = Color.Gray, fontSize = 12.sp)
+                                            }
+                                        }
+                                    } else {
+                                        items(filteredProps) { prop ->
+                                            Card(
+                                                modifier = Modifier.fillMaxWidth().testTag("dir_prop_item_${prop.id}"),
+                                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                                border = BorderStroke(1.dp, Color.LightGray.copy(alpha = 0.5f))
+                                            ) {
+                                                Column(modifier = Modifier.padding(12.dp)) {
+                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(prop.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                                            Text(prop.address, fontSize = 11.sp, color = Color.Gray)
+                                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                                Text("Rent: \$${prop.rentAmount}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF047857))
+                                                                val isOccupied = prop.tenantId > 0
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .clip(RoundedCornerShape(6.dp))
+                                                                        .background(if (isOccupied) Color(0xFFE0F2FE) else Color(0xFFFEF3C7))
+                                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                ) {
+                                                                    Text(if (isOccupied) "Occupied" else "Vacant", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (isOccupied) Color(0xFF0369A1) else Color(0xFFB45309))
+                                                                }
+                                                            }
+                                                            if (prop.tenantId > 0) {
+                                                                val tenant = allUsers.firstOrNull { it.id == prop.tenantId }
+                                                                Text("Tenant Occupant: ${tenant?.name ?: "ID #${prop.tenantId}"}", fontSize = 11.sp, color = Color.DarkGray)
+                                                            }
+                                                        }
+                                                        
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                            IconButton(
+                                                                onClick = {
+                                                                    if (prop.tenantId > 0) {
+                                                                        val tenant = allUsers.firstOrNull { it.id == prop.tenantId }
+                                                                        resetLinkMessage = "Generated link for occupying tenant (${tenant?.name ?: "ID ${prop.tenantId}"}): https://propease.ng/reset/${tenant?.username ?: "tenant"}"
+                                                                    } else {
+                                                                        resetLinkMessage = "Bypass Vacant Lock Code generated successfully: Prop-KEY-${(1000..9999).random()} for administrative override control."
+                                                                    }
+                                                                },
+                                                                modifier = Modifier.size(32.dp).testTag("btn_reset_prop_${prop.id}")
+                                                            ) {
+                                                                Icon(Icons.Filled.Key, "Reset Pass/Lock Link", tint = Color(0xFF1D4ED8), modifier = Modifier.size(16.dp))
+                                                            }
+                                                            
+                                                            IconButton(
+                                                                onClick = {
+                                                                    viewModel.deletePropertyDirectly(prop.id)
+                                                                },
+                                                                modifier = Modifier.size(32.dp).testTag("btn_delete_prop_${prop.id}")
+                                                            ) {
+                                                                Icon(Icons.Filled.Delete, "Delete Prop", tint = Color.Red, modifier = Modifier.size(16.dp))
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { activeDirectoryType = null }) {
+                    Text("Close Directory")
                 }
             }
         )
@@ -8337,40 +9205,176 @@ fun SuperAdminDashboard(
                     }
                 }
 
-                // Core Stats Counters
+                // Core Stats Counters Grid Layout
                 item {
                     val pendingCount = allUsers.count { !it.isApproved }
-                    Row(
+                    val tenantCount = allUsers.count { it.role == "TENANT" }
+                    val agentCount = allUsers.count { it.role == "AGENT" }
+                    val landlordCount = allUsers.count { it.role == "LANDLORD" }
+                    val propertyCount = properties.size
+                    val unitCount = properties.size // Properties are equivalent to lease units
+
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Card(
-                            modifier = Modifier.weight(1f),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                        Text(
+                            text = "CLICK DIRECTORIES TO VIEW, REMOVE, ADD, OR SEND PASSWORD RESET",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.Gray,
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        )
+
+                        // Row 1: Tenants, Agents, Landlords
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Text("Total Profiles", fontSize = 11.sp, color = Color.Gray)
-                                Text("${allUsers.size}", fontWeight = FontWeight.Bold, fontSize = 24.sp, color = MaterialTheme.colorScheme.primary)
+                            // Tenants Card
+                            Card(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { activeDirectoryType = "TENANT" }
+                                    .testTag("admin_stat_tenants"),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFFF1F5F9)),
+                                border = BorderStroke(1.dp, Color.LightGray.copy(alpha = 0.5f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(Icons.Filled.Group, "Tenants", tint = Color(0xFF0284C7), modifier = Modifier.size(24.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text("Tenants", fontSize = 11.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                                    Text("$tenantCount", fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = Color(0xFF0F172A))
+                                    Text("Manage List ➔", fontSize = 9.sp, color = Color(0xFF0284C7), fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            // Agents Card
+                            Card(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { activeDirectoryType = "AGENT" }
+                                    .testTag("admin_stat_agents"),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFFF1F5F9)),
+                                border = BorderStroke(1.dp, Color.LightGray.copy(alpha = 0.5f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(Icons.Filled.SupportAgent, "Agents", tint = Color(0xFFD97706), modifier = Modifier.size(24.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text("Agents", fontSize = 11.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                                    Text("$agentCount", fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = Color(0xFF0F172A))
+                                    Text("Manage List ➔", fontSize = 9.sp, color = Color(0xFFD97706), fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            // Landlords Card
+                            Card(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { activeDirectoryType = "LANDLORD" }
+                                    .testTag("admin_stat_landlords"),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFFF1F5F9)),
+                                border = BorderStroke(1.dp, Color.LightGray.copy(alpha = 0.5f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(Icons.Filled.RealEstateAgent, "Landlords", tint = Color(0xFF059669), modifier = Modifier.size(24.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text("Landlords", fontSize = 11.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                                    Text("$landlordCount", fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = Color(0xFF0F172A))
+                                    Text("Manage List ➔", fontSize = 9.sp, color = Color(0xFF059669), fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
-                        Card(
-                            modifier = Modifier.weight(1f),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (pendingCount > 0) Color(0xFFFDE8E8) else MaterialTheme.colorScheme.surfaceVariant
-                            )
+
+                        // Row 2: Properties, Units, Pending Approvals
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Text("Pending Approvals", fontSize = 11.sp, color = Color.Gray)
-                                Text("$pendingCount", fontWeight = FontWeight.Bold, fontSize = 24.sp, color = if (pendingCount > 0) Color(0xFFC0392B) else Color.Green)
+                            // Properties Card
+                            Card(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { activeDirectoryType = "PROPERTY" }
+                                    .testTag("admin_stat_properties"),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFFF1F5F9)),
+                                border = BorderStroke(1.dp, Color.LightGray.copy(alpha = 0.5f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(Icons.Filled.Business, "Properties", tint = Color(0xFF4F46E5), modifier = Modifier.size(24.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text("Properties", fontSize = 11.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                                    Text("$propertyCount", fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = Color(0xFF0F172A))
+                                    Text("Manage List ➔", fontSize = 9.sp, color = Color(0xFF4F46E5), fontWeight = FontWeight.Bold)
+                                }
                             }
-                        }
-                        Card(
-                            modifier = Modifier.weight(1f),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Text("Leased Assets", fontSize = 11.sp, color = Color.Gray)
-                                Text("${properties.size}", fontWeight = FontWeight.Bold, fontSize = 24.sp, color = MaterialTheme.colorScheme.secondary)
+
+                            // Units Card
+                            Card(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { activeDirectoryType = "UNIT" }
+                                    .testTag("admin_stat_units"),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFFF1F5F9)),
+                                border = BorderStroke(1.dp, Color.LightGray.copy(alpha = 0.5f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(Icons.Filled.HomeWork, "Units", tint = Color(0xFF0891B2), modifier = Modifier.size(24.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text("Units", fontSize = 11.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                                    Text("$unitCount", fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = Color(0xFF0F172A))
+                                    Text("Manage List ➔", fontSize = 9.sp, color = Color(0xFF0891B2), fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            // Pending Approvals Card
+                            Card(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_stat_pending"),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (pendingCount > 0) Color(0xFFFEF2F2) else Color(0xFFF1F5F9)
+                                ),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (pendingCount > 0) Color(0xFFFCA5A5) else Color.LightGray.copy(alpha = 0.5f)
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Campaign,
+                                        "Pending",
+                                        tint = if (pendingCount > 0) Color(0xFFDC2626) else Color.Gray,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text("Pending Appr.", fontSize = 11.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "$pendingCount",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 20.sp,
+                                        color = if (pendingCount > 0) Color(0xFFDC2626) else Color(0xFF0F172A)
+                                    )
+                                    Text("See Dossiers", fontSize = 9.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -8596,11 +9600,14 @@ fun SuperAdminDashboard(
         }
         "properties" -> {
             var showAddPropertyDialog by remember { mutableStateOf(false) }
+            var propertySearchQuery by remember { mutableStateOf("") }
+            var expandedPropertyId by remember { mutableStateOf<Int?>(null) }
             
             if (showAddPropertyDialog) {
                 var propName by remember { mutableStateOf("") }
                 var propAddress by remember { mutableStateOf("") }
                 var propRent by remember { mutableStateOf("1500") }
+                var propUnits by remember { mutableStateOf("1") }
                 var propLandlordId by remember { mutableStateOf(0) }
                 var propAgentId by remember { mutableStateOf(0) }
                 var propTenantId by remember { mutableStateOf(0) }
@@ -8610,19 +9617,75 @@ fun SuperAdminDashboard(
                 var aDropdown by remember { mutableStateOf(false) }
                 var tDropdown by remember { mutableStateOf(false) }
                 var ptDropdown by remember { mutableStateOf(false) }
- 
+
+                // Checkboxes to create dynamic users on the fly
+                var createNewLandlord by remember { mutableStateOf(false) }
+                var newLName by remember { mutableStateOf("") }
+                var newLEmail by remember { mutableStateOf("") }
+                var newLPhone by remember { mutableStateOf("") }
+                var newLUsername by remember { mutableStateOf("") }
+                var newLPassword by remember { mutableStateOf("") }
+
+                var createNewAgent by remember { mutableStateOf(false) }
+                var newAName by remember { mutableStateOf("") }
+                var newAEmail by remember { mutableStateOf("") }
+                var newAPhone by remember { mutableStateOf("") }
+                var newAUsername by remember { mutableStateOf("") }
+                var newAPassword by remember { mutableStateOf("") }
+
+                var createNewTenant by remember { mutableStateOf(false) }
+                var newTName by remember { mutableStateOf("") }
+                var newTEmail by remember { mutableStateOf("") }
+                var newTPhone by remember { mutableStateOf("") }
+                var newTUsername by remember { mutableStateOf("") }
+                var newTPassword by remember { mutableStateOf("") }
+
                 AlertDialog(
                     onDismissRequest = { showAddPropertyDialog = false },
                     title = { Text("Deploy Fresh Asset", fontWeight = FontWeight.Bold) },
                     text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedTextField(value = propName, onValueChange = { propName = it }, label = { Text("Property Title") }, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(value = propAddress, onValueChange = { propAddress = it }, label = { Text("Full Location Address") }, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(value = propRent, onValueChange = { propRent = it }, label = { Text("Base Global Rent (\$USD)") }, modifier = Modifier.fillMaxWidth())
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 420.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            OutlinedTextField(
+                                value = propName,
+                                onValueChange = { propName = it },
+                                label = { Text("Property Title") },
+                                modifier = Modifier.fillMaxWidth().testTag("add_prop_title_input")
+                            )
+                            OutlinedTextField(
+                                value = propAddress,
+                                onValueChange = { propAddress = it },
+                                label = { Text("Full Location Address") },
+                                modifier = Modifier.fillMaxWidth().testTag("add_prop_address_input")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = propUnits,
+                                    onValueChange = { propUnits = it },
+                                    label = { Text("Units") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f).testTag("add_prop_units_input")
+                                )
+                                OutlinedTextField(
+                                    value = propRent,
+                                    onValueChange = { propRent = it },
+                                    label = { Text("Rent ($)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    modifier = Modifier.weight(1.5f).testTag("add_prop_rent_input")
+                                )
+                            }
  
                             Text("Property Type Classification", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             Box {
-                                Button(onClick = { ptDropdown = true }) { Text(propType) }
+                                Button(onClick = { ptDropdown = true }, modifier = Modifier.testTag("add_prop_type_btn")) { Text(propType) }
                                 DropdownMenu(expanded = ptDropdown, onDismissRequest = { ptDropdown = false }) {
                                     listOf("Residential", "Commercial", "Office Space", "Warehouse").forEach { type ->
                                         DropdownMenuItem(text = { Text(type) }, onClick = { propType = type; ptDropdown = false })
@@ -8630,61 +9693,153 @@ fun SuperAdminDashboard(
                                 }
                             }
 
-                            // Selections
                             val landlords = allUsers.filter { it.role == "LANDLORD" }
                             val agents = allUsers.filter { it.role == "AGENT" }
                             val tenants = allUsers.filter { it.role == "TENANT" }
- 
-                            Text("Assign Investor (Landlord)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Box {
-                                val currentL = landlords.firstOrNull { it.id == propLandlordId }
-                                Button(onClick = { lDropdown = true }) { Text(currentL?.name ?: "Tap to choose investor") }
-                                DropdownMenu(expanded = lDropdown, onDismissRequest = { lDropdown = false }) {
-                                    landlords.forEach { l ->
-                                        DropdownMenuItem(text = { Text(l.name) }, onClick = { propLandlordId = l.id; lDropdown = false })
+
+                            // LANDLORD SECTION
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = createNewLandlord, onCheckedChange = { createNewLandlord = it }, modifier = Modifier.testTag("toggle_new_landlord_checkbox"))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Create New Landlord (Investor)", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            }
+                            if (createNewLandlord) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                        .padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    OutlinedTextField(value = newLName, onValueChange = { newLName = it }, label = { Text("Full Name") }, modifier = Modifier.fillMaxWidth().testTag("new_landlord_name"))
+                                    OutlinedTextField(value = newLEmail, onValueChange = { newLEmail = it }, label = { Text("Email Address") }, modifier = Modifier.fillMaxWidth().testTag("new_landlord_email"))
+                                    OutlinedTextField(value = newLPhone, onValueChange = { newLPhone = it }, label = { Text("Phone Number") }, modifier = Modifier.fillMaxWidth().testTag("new_landlord_phone"))
+                                    OutlinedTextField(value = newLUsername, onValueChange = { newLUsername = it }, label = { Text("Username") }, modifier = Modifier.fillMaxWidth().testTag("new_landlord_username"))
+                                    OutlinedTextField(value = newLPassword, onValueChange = { newLPassword = it }, label = { Text("Password") }, modifier = Modifier.fillMaxWidth().testTag("new_landlord_password"))
+                                }
+                            } else {
+                                Text("Assign Investor (Landlord)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Box {
+                                    val currentL = landlords.firstOrNull { it.id == propLandlordId }
+                                    Button(onClick = { lDropdown = true }, modifier = Modifier.testTag("add_prop_landlord_dropdown_btn")) { Text(currentL?.name ?: "Tap to choose investor") }
+                                    DropdownMenu(expanded = lDropdown, onDismissRequest = { lDropdown = false }) {
+                                        landlords.forEach { l ->
+                                            DropdownMenuItem(text = { Text(l.name) }, onClick = { propLandlordId = l.id; lDropdown = false })
+                                        }
                                     }
                                 }
                             }
- 
-                            Text("Assign Portfolio Agent Office", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Box {
-                                val currentA = agents.firstOrNull { it.id == propAgentId }
-                                Button(onClick = { aDropdown = true }) { Text(currentA?.name ?: "Tap to choose officer") }
-                                DropdownMenu(expanded = aDropdown, onDismissRequest = { aDropdown = false }) {
-                                    agents.forEach { a ->
-                                        DropdownMenuItem(text = { Text(a.name) }, onClick = { propAgentId = a.id; aDropdown = false })
+
+                            // AGENT SECTION
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = createNewAgent, onCheckedChange = { createNewAgent = it }, modifier = Modifier.testTag("toggle_new_agent_checkbox"))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Add New Portfolio Agent", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            }
+                            if (createNewAgent) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                        .padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    OutlinedTextField(value = newAName, onValueChange = { newAName = it }, label = { Text("Full Name") }, modifier = Modifier.fillMaxWidth().testTag("new_agent_name"))
+                                    OutlinedTextField(value = newAEmail, onValueChange = { newAEmail = it }, label = { Text("Email Address") }, modifier = Modifier.fillMaxWidth().testTag("new_agent_email"))
+                                    OutlinedTextField(value = newAPhone, onValueChange = { newAPhone = it }, label = { Text("Phone Number") }, modifier = Modifier.fillMaxWidth().testTag("new_agent_phone"))
+                                    OutlinedTextField(value = newAUsername, onValueChange = { newAUsername = it }, label = { Text("Username") }, modifier = Modifier.fillMaxWidth().testTag("new_agent_username"))
+                                    OutlinedTextField(value = newAPassword, onValueChange = { newAPassword = it }, label = { Text("Password") }, modifier = Modifier.fillMaxWidth().testTag("new_agent_password"))
+                                }
+                            } else {
+                                Text("Assign Portfolio Agent Office", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Box {
+                                    val currentA = agents.firstOrNull { it.id == propAgentId }
+                                    Button(onClick = { aDropdown = true }, modifier = Modifier.testTag("add_prop_agent_dropdown_btn")) { Text(currentA?.name ?: "Tap to choose officer") }
+                                    DropdownMenu(expanded = aDropdown, onDismissRequest = { aDropdown = false }) {
+                                        agents.forEach { a ->
+                                            DropdownMenuItem(text = { Text(a.name) }, onClick = { propAgentId = a.id; aDropdown = false })
+                                        }
                                     }
                                 }
                             }
- 
-                            Text("Assign Current Occupant", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Box {
-                                val currentT = tenants.firstOrNull { it.id == propTenantId }
-                                Button(onClick = { tDropdown = true }) { Text(currentT?.name ?: "Tap to select (Or vacant)") }
-                                DropdownMenu(expanded = tDropdown, onDismissRequest = { tDropdown = false }) {
-                                    tenants.forEach { t ->
-                                        DropdownMenuItem(text = { Text(t.name) }, onClick = { propTenantId = t.id; tDropdown = false })
+
+                            // TENANT SECTION
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = createNewTenant, onCheckedChange = { createNewTenant = it }, modifier = Modifier.testTag("toggle_new_tenant_checkbox"))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Assign New Tenant Profile", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            }
+                            if (createNewTenant) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                        .padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    OutlinedTextField(value = newTName, onValueChange = { newTName = it }, label = { Text("Full Name") }, modifier = Modifier.fillMaxWidth().testTag("new_tenant_name"))
+                                    OutlinedTextField(value = newTEmail, onValueChange = { newTEmail = it }, label = { Text("Email Address") }, modifier = Modifier.fillMaxWidth().testTag("new_tenant_email"))
+                                    OutlinedTextField(value = newTPhone, onValueChange = { newTPhone = it }, label = { Text("Phone Number") }, modifier = Modifier.fillMaxWidth().testTag("new_tenant_phone"))
+                                    OutlinedTextField(value = newTUsername, onValueChange = { newTUsername = it }, label = { Text("Username") }, modifier = Modifier.fillMaxWidth().testTag("new_tenant_username"))
+                                    OutlinedTextField(value = newTPassword, onValueChange = { newTPassword = it }, label = { Text("Password") }, modifier = Modifier.fillMaxWidth().testTag("new_tenant_password"))
+                                }
+                            } else {
+                                Text("Assign Tenant Occupant", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Box {
+                                    val currentT = tenants.firstOrNull { it.id == propTenantId }
+                                    Button(onClick = { tDropdown = true }, modifier = Modifier.testTag("add_prop_tenant_dropdown_btn")) { Text(currentT?.name ?: "Tap to select (Or vacant)") }
+                                    DropdownMenu(expanded = tDropdown, onDismissRequest = { tDropdown = false }) {
+                                        tenants.forEach { t ->
+                                            DropdownMenuItem(text = { Text(t.name) }, onClick = { propTenantId = t.id; tDropdown = false })
+                                        }
+                                        DropdownMenuItem(text = { Text("Keep vacancy") }, onClick = { propTenantId = 0; tDropdown = false })
                                     }
-                                    DropdownMenuItem(text = { Text("Keep vacancy") }, onClick = { propTenantId = 0; tDropdown = false })
                                 }
                             }
                         }
                     },
                     confirmButton = {
                         Button(
+                            modifier = Modifier.testTag("deploy_asset_confirm_btn"),
                             onClick = {
                                 val rentVal = propRent.toDoubleOrNull() ?: 1500.0
-                                viewModel.createPropertyDirectly(
+                                val unitsVal = propUnits.toIntOrNull() ?: 1
+                                viewModel.createPropertyWithDynamicUsers(
                                     name = propName,
                                     address = propAddress,
-                                    landlordId = propLandlordId,
-                                    agentId = propAgentId,
-                                    tenantId = propTenantId,
                                     rentAmount = rentVal,
-                                    propertyType = propType
+                                    propertyType = propType,
+                                    unitsCount = unitsVal,
+                                    
+                                    assignNewLandlord = createNewLandlord,
+                                    newLName = newLName,
+                                    newLEmail = newLEmail,
+                                    newLPhone = newLPhone,
+                                    newLUsername = newLUsername,
+                                    newLPassword = newLPassword,
+                                    selectedLandlordId = propLandlordId,
+
+                                    assignNewAgent = createNewAgent,
+                                    newAName = newAName,
+                                    newAEmail = newAEmail,
+                                    newAPhone = newAPhone,
+                                    newAUsername = newAUsername,
+                                    newAPassword = newAPassword,
+                                    selectedAgentId = propAgentId,
+
+                                    assignNewTenant = createNewTenant,
+                                    newTName = newTName,
+                                    newTEmail = newTEmail,
+                                    newTPhone = newTPhone,
+                                    newTUsername = newTUsername,
+                                    newTPassword = newTPassword,
+                                    selectedTenantId = propTenantId
                                 )
                                 showAddPropertyDialog = false
-                             }
+                            }
                         ) {
                             Text("Deploy")
                         }
@@ -8707,7 +9862,8 @@ fun SuperAdminDashboard(
                     }
                     Button(
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E1E24)),
-                        onClick = { showAddPropertyDialog = true }
+                        onClick = { showAddPropertyDialog = true },
+                        modifier = Modifier.testTag("new_asset_btn")
                     ) {
                         Icon(Icons.Filled.Add, null)
                         Spacer(modifier = Modifier.width(4.dp))
@@ -8716,30 +9872,258 @@ fun SuperAdminDashboard(
                 }
                 Spacer(modifier = Modifier.height(12.dp))
 
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(properties) { prop ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, Color.LightGray.copy(alpha = 0.5f))
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text(prop.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                Text(prop.address, fontSize = 12.sp, color = Color.Gray)
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    val tenantName = allUsers.firstOrNull { it.id == prop.tenantId }?.name ?: "VACANT"
-                                    Column {
-                                        Text("Occupant", fontSize = 11.sp, color = Color.Gray)
-                                        Text(tenantName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                OutlinedTextField(
+                    value = propertySearchQuery,
+                    onValueChange = { propertySearchQuery = it },
+                    placeholder = { Text("Search properties by title/address...") },
+                    leadingIcon = { Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.primary) },
+                    modifier = Modifier.fillMaxWidth().testTag("property_ledger_search_field"),
+                    singleLine = true,
+                    trailingIcon = {
+                        if (propertySearchQuery.isNotEmpty()) {
+                            IconButton(onClick = { propertySearchQuery = "" }) {
+                                Icon(Icons.Filled.Clear, null)
+                            }
+                        }
+                    }
+                )
+                
+                Spacer(modifier = Modifier.height(12.dp))
+
+                val filteredProperties = properties.filter {
+                    it.name.contains(propertySearchQuery, ignoreCase = true) ||
+                    it.address.contains(propertySearchQuery, ignoreCase = true) ||
+                    it.propertyType.contains(propertySearchQuery, ignoreCase = true)
+                }
+
+                if (filteredProperties.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("No properties match your search filter.", color = Color.Gray)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(filteredProperties) { prop ->
+                            val isExpanded = expandedPropertyId == prop.id
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        expandedPropertyId = if (isExpanded) null else prop.id
                                     }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text("Rent Demand", fontSize = 11.sp, color = Color.Gray)
-                                        Text("\$${prop.rentAmount}/mo", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    .testTag("ledger_property_card_${prop.id}"),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isExpanded) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface
+                                ),
+                                border = BorderStroke(1.dp, if (isExpanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else Color.LightGray.copy(alpha = 0.5f))
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(prop.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                            Text(prop.address, fontSize = 12.sp, color = Color.Gray)
+                                        }
+                                        Icon(
+                                            imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                            contentDescription = "Expand/Collapse Item",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+
+                                    if (!isExpanded) {
+                                        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            val tenantName = allUsers.firstOrNull { it.id == prop.tenantId }?.name ?: "VACANT"
+                                            Column {
+                                                Text("Occupant", fontSize = 11.sp, color = Color.Gray)
+                                                Text(tenantName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                            }
+                                            Column {
+                                                Text("Total Units", fontSize = 11.sp, color = Color.Gray)
+                                                Text("${prop.unitsCount} Units", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.secondary)
+                                            }
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text("Rent Demand", fontSize = 11.sp, color = Color.Gray)
+                                                Text("\$${prop.rentAmount}/mo", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                            }
+                                        }
+                                    } else {
+                                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                                        
+                                        var editName by remember(prop) { mutableStateOf(prop.name) }
+                                        var editAddress by remember(prop) { mutableStateOf(prop.address) }
+                                        var editRent by remember(prop) { mutableStateOf(prop.rentAmount.toString()) }
+                                        var editUnits by remember(prop) { mutableStateOf(prop.unitsCount.toString()) }
+                                        var editType by remember(prop) { mutableStateOf(prop.propertyType) }
+                                        var editLandlordId by remember(prop) { mutableStateOf(prop.landlordId) }
+                                        var editAgentId by remember(prop) { mutableStateOf(prop.agentId) }
+                                        var editTenantId by remember(prop) { mutableStateOf(prop.tenantId) }
+
+                                        var lEditDropdown by remember { mutableStateOf(false) }
+                                        var aEditDropdown by remember { mutableStateOf(false) }
+                                        var tEditDropdown by remember { mutableStateOf(false) }
+                                        var ptEditDropdown by remember { mutableStateOf(false) }
+
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Adjust Asset Parameters", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                                            
+                                            OutlinedTextField(
+                                                value = editName,
+                                                onValueChange = { editName = it },
+                                                label = { Text("Property Title") },
+                                                modifier = Modifier.fillMaxWidth().testTag("edit_prop_name_${prop.id}")
+                                            )
+                                            
+                                            OutlinedTextField(
+                                                value = editAddress,
+                                                onValueChange = { editAddress = it },
+                                                label = { Text("Full Location Address") },
+                                                modifier = Modifier.fillMaxWidth().testTag("edit_prop_address_${prop.id}")
+                                            )
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                OutlinedTextField(
+                                                    value = editUnits,
+                                                    onValueChange = { editUnits = it },
+                                                    label = { Text("Units") },
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                    modifier = Modifier.weight(1f).testTag("edit_prop_units_${prop.id}")
+                                                )
+                                                OutlinedTextField(
+                                                    value = editRent,
+                                                    onValueChange = { editRent = it },
+                                                    label = { Text("Rent ($)") },
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                    modifier = Modifier.weight(1.5f).testTag("edit_prop_rent_${prop.id}")
+                                                )
+                                            }
+
+                                            Text("Classification", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color.Gray)
+                                            Box {
+                                                Button(onClick = { ptEditDropdown = true }, modifier = Modifier.testTag("edit_prop_type_btn_${prop.id}")) {
+                                                    Text(editType)
+                                                }
+                                                DropdownMenu(expanded = ptEditDropdown, onDismissRequest = { ptEditDropdown = false }) {
+                                                    listOf("Residential", "Commercial", "Office Space", "Warehouse").forEach { type ->
+                                                        DropdownMenuItem(text = { Text(type) }, onClick = { editType = type; ptEditDropdown = false })
+                                                    }
+                                                }
+                                            }
+
+                                            val landlords = allUsers.filter { it.role == "LANDLORD" }
+                                            val agents = allUsers.filter { it.role == "AGENT" }
+                                            val tenants = allUsers.filter { it.role == "TENANT" }
+
+                                            Text("Landlord", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color.Gray)
+                                            Box {
+                                                val currentL = landlords.firstOrNull { it.id == editLandlordId }
+                                                Button(onClick = { lEditDropdown = true }, modifier = Modifier.testTag("edit_prop_landlord_btn_${prop.id}")) {
+                                                    Text(currentL?.name ?: "Tap to choose landlord")
+                                                }
+                                                DropdownMenu(expanded = lEditDropdown, onDismissRequest = { lEditDropdown = false }) {
+                                                    landlords.forEach { l ->
+                                                        DropdownMenuItem(text = { Text(l.name) }, onClick = { editLandlordId = l.id; lEditDropdown = false })
+                                                    }
+                                                }
+                                            }
+
+                                            Text("Agent", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color.Gray)
+                                            Box {
+                                                val currentA = agents.firstOrNull { it.id == editAgentId }
+                                                Button(onClick = { aEditDropdown = true }, modifier = Modifier.testTag("edit_prop_agent_btn_${prop.id}")) {
+                                                    Text(currentA?.name ?: "Tap to choose agent")
+                                                }
+                                                DropdownMenu(expanded = aEditDropdown, onDismissRequest = { aEditDropdown = false }) {
+                                                    agents.forEach { a ->
+                                                        DropdownMenuItem(text = { Text(a.name) }, onClick = { editAgentId = a.id; aEditDropdown = false })
+                                                    }
+                                                }
+                                            }
+
+                                            Text("Tenant Occupant", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color.Gray)
+                                            Box {
+                                                val currentT = tenants.firstOrNull { it.id == editTenantId }
+                                                Button(onClick = { tEditDropdown = true }, modifier = Modifier.testTag("edit_prop_tenant_btn_${prop.id}")) {
+                                                    Text(currentT?.name ?: "Vacant / Unoccupied")
+                                                }
+                                                DropdownMenu(expanded = tEditDropdown, onDismissRequest = { tEditDropdown = false }) {
+                                                    tenants.forEach { t ->
+                                                        DropdownMenuItem(text = { Text(t.name) }, onClick = { editTenantId = t.id; tEditDropdown = false })
+                                                    }
+                                                    DropdownMenuItem(text = { Text("VACANT") }, onClick = { editTenantId = 0; tEditDropdown = false })
+                                                }
+                                            }
+
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Button(
+                                                    modifier = Modifier.weight(1f).testTag("save_prop_btn_${prop.id}"),
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                                                    onClick = {
+                                                        val rentVal = editRent.toDoubleOrNull() ?: prop.rentAmount
+                                                        val unitsVal = editUnits.toIntOrNull() ?: prop.unitsCount
+                                                        viewModel.updatePropertyDirectly(
+                                                            propertyId = prop.id,
+                                                            name = editName,
+                                                            address = editAddress,
+                                                            landlordId = editLandlordId,
+                                                            agentId = editAgentId,
+                                                            tenantId = editTenantId,
+                                                            rentAmount = rentVal,
+                                                            propertyType = editType,
+                                                            unitsCount = unitsVal
+                                                        )
+                                                        expandedPropertyId = null
+                                                    }
+                                                ) {
+                                                    Icon(Icons.Filled.Save, null, modifier = Modifier.size(16.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Save", fontSize = 12.sp)
+                                                }
+
+                                                Button(
+                                                    modifier = Modifier.weight(1f).testTag("delete_prop_btn_${prop.id}"),
+                                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                                    onClick = {
+                                                        viewModel.deletePropertyDirectly(prop.id)
+                                                        expandedPropertyId = null
+                                                    }
+                                                ) {
+                                                    Icon(Icons.Filled.Delete, null, modifier = Modifier.size(16.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Delete", fontSize = 12.sp)
+                                                }
+
+                                                OutlinedButton(
+                                                    modifier = Modifier.weight(1f).testTag("cancel_prop_btn_${prop.id}"),
+                                                    onClick = {
+                                                        expandedPropertyId = null
+                                                    }
+                                                ) {
+                                                    Text("Cancel", fontSize = 12.sp)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
